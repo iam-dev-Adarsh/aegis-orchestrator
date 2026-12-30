@@ -61,7 +61,7 @@ Each finished step is saved as a checkpoint in Postgres in the same transaction 
 
 The store trait is in `crates/aegis-core/src/store.rs`. The Postgres store is in `crates/aegis-postgres`.
 
-Every state change is one transaction. `complete_step` updates the step to `done`, writes the checkpoint, writes the optional side effect row and moves the run status, all in one transaction. A crash before the commit leaves all of it undone, so the step runs again on resume.
+Every state change is one transaction. `complete_step` updates the step to `done`, writes the checkpoint, writes the optional side effect row and moves the run status, all in one transaction. A crash before the commit leaves all of it undone, so the step runs again on resume. See [Crash and resume](resume.md) for the statuses, the crash cases and the test.
 
 ## Resume flow
 

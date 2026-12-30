@@ -62,7 +62,7 @@ Out of scope for v0.1: multi-tenant auth, hosted SaaS, a model gateway, a visual
         +-----------+
 ```
 
-See `docs/architecture.md` for each component.
+See `docs/architecture.md` for each component and [`docs/resume.md`](docs/resume.md) for the crash and resume flow.
 
 ## Numbers
 
