@@ -17,6 +17,8 @@ use crate::Decision;
 pub const KIND_POLICY_VERDICT: &str = "policy_verdict";
 /// Kind for a tool call event.
 pub const KIND_TOOL_CALL: &str = "tool_call";
+/// Kind for a model call event.
+pub const KIND_MODEL_CALL: &str = "model_call";
 
 /// SHA-256 of bytes as lowercase hex text.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -115,6 +117,34 @@ impl AuditEvent {
         );
         Self::new(run_id, step_index, KIND_TOOL_CALL, payload)
     }
+
+    /// Build a model call event.
+    #[allow(clippy::too_many_arguments)]
+    pub fn model_call(
+        run_id: RunId,
+        step_index: u32,
+        model: &str,
+        input: &str,
+        output: Option<&str>,
+        output_hash: Option<&str>,
+        prompt_tokens: Option<u32>,
+        completion_tokens: Option<u32>,
+        duration_ms: f64,
+        error: Option<&str>,
+    ) -> Self {
+        let payload = format!(
+            "{{\"model\":{},\"input\":{},\"output\":{},\"output_hash\":{},\n             \"prompt_tokens\":{},\"completion_tokens\":{},\"duration_ms\":{:.4},\"error\":{}}}",
+            json_string(model),
+            json_string(input),
+            json_option(output),
+            json_option(output_hash),
+            json_option_u32(prompt_tokens),
+            json_option_u32(completion_tokens),
+            duration_ms,
+            json_option(error)
+        );
+        Self::new(run_id, step_index, KIND_MODEL_CALL, payload)
+    }
 }
 
 /// Insert-only target for audit events.
@@ -134,6 +164,13 @@ fn decision_text(decision: Decision) -> &'static str {
 fn json_option(value: Option<&str>) -> String {
     match value {
         Some(value) => json_string(value),
+        None => "null".to_string(),
+    }
+}
+
+fn json_option_u32(value: Option<u32>) -> String {
+    match value {
+        Some(value) => value.to_string(),
         None => "null".to_string(),
     }
 }
@@ -208,6 +245,29 @@ mod tests {
         assert!(event.payload.contains("\"fuel_used\":42"));
         assert!(event.payload.contains("\"duration_ms\":0.2500"));
         assert!(event.payload.contains("\"output_hash\":\"ef2d127"));
+        assert!(event.payload.contains("\"error\":null"));
+    }
+
+    #[test]
+    fn model_call_payload_has_tokens_and_hash() {
+        let run_id = RunId::new("run-audit").unwrap();
+        let event = AuditEvent::model_call(
+            run_id,
+            0,
+            "velox-serve",
+            "hello",
+            Some("pong"),
+            Some(&sha256_hex(b"pong")),
+            Some(12),
+            Some(2),
+            125.5,
+            None,
+        );
+        assert_eq!(event.kind, KIND_MODEL_CALL);
+        assert!(event.payload.contains("\"model\":\"velox-serve\""));
+        assert!(event.payload.contains("\"prompt_tokens\":12"));
+        assert!(event.payload.contains("\"completion_tokens\":2"));
+        assert!(event.payload.contains("\"duration_ms\":125.5000"));
         assert!(event.payload.contains("\"error\":null"));
     }
 }

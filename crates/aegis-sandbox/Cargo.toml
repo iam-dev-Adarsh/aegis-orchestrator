@@ -8,3 +8,10 @@ description = "Wasmtime tool sandbox with fuel and memory limits for aegis-orche
 [dependencies]
 aegis-core = { path = "../aegis-core" }
 wasmtime = { version = "52.0.1", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
+tracing = "0.1"
+
+[dev-dependencies]
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "testing"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
+tracing-subscriber = { version = "0.3", features = ["fmt", "registry"] }

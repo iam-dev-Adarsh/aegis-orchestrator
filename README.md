@@ -8,7 +8,7 @@ Aegis keeps run state in Postgres, checks a policy before each tool call, runs e
 
 ## Status
 
-Milestone M3: policy gate, guardrails and append-only audit log. `aegis-core` holds the `Decision` type, the run state machine, the store trait, the run executor, the policy gate, the guardrails and the audit event types. `aegis-postgres` implements the store and the append-only `audit_events` table on Postgres with SQL migrations in `migrations/`. A crash-resume test kills a worker connection mid run, resumes the run and checks that the side effect happens once. `aegis-sandbox` runs a wasm tool in a fresh store with a fuel limit and a memory cap per call, and plugs into the run executor as a `StepExecutor`. The step executor runs the policy gate before every tool call and writes audit events for each verdict and tool call. The default policy config in `config/policy.conf` is permissive. The other v0.1 parts are not built yet.
+Milestone M4: OpenAI-compatible API server and OpenTelemetry traces. `aegis-server` serves `POST /v1/chat/completions`, `GET /v1/models` and `GET /health`, and proxies chat requests to an OpenAI-compatible upstream such as velox-serve. Every request passes the policy gate and guardrails and is written to the append-only audit log before any upstream call. Spans cover the request, the policy check, the guardrails, the audit write, the upstream call and sandboxed tool execution. `aegis-core` holds the `Decision` type, the run state machine, the store trait, the run executor, the policy gate, the guardrails and the audit event types. `aegis-core` holds the `Decision` type, the run state machine, the store trait, the run executor, the policy gate, the guardrails and the audit event types. `aegis-postgres` implements the store and the append-only `audit_events` table on Postgres with SQL migrations in `migrations/`. A crash-resume test kills a worker connection mid run, resumes the run and checks that the side effect happens once. `aegis-sandbox` runs a wasm tool in a fresh store with a fuel limit and a memory cap per call, and plugs into the run executor as a `StepExecutor`. The step executor runs the policy gate before every tool call and writes audit events for each verdict and tool call. The default policy config in `config/policy.conf` is permissive. The default bind address is `127.0.0.1:3000`, the upstream URL comes from `AEGIS_UPSTREAM_URL` (default `http://127.0.0.1:8080`), and OTLP export is on only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The other v0.1 parts are not built yet.
 
 ## Scope of v0.1
 
@@ -96,7 +96,7 @@ cargo test
 
 The core and sandbox tests run without a database or network. The sandbox tests use small WAT modules built in the test files. The default policy config file is `config/policy.conf`.
 
-The Postgres tests in `crates/aegis-postgres/tests` (crash resume and audit log) run when `AEGIS_TEST_DATABASE_URL` is set and print a SKIPPED line when it is not. To run them against a local Postgres:
+The server tests in `crates/aegis-server` use a mock upstream on a local port and need no network or database. The Postgres tests in `crates/aegis-postgres/tests` (crash resume and audit log) run when `AEGIS_TEST_DATABASE_URL` is set and print a SKIPPED line when it is not. To run them against a local Postgres:
 
 ```
 docker run --rm -d --name aegis-test-postgres \
@@ -105,6 +105,12 @@ docker run --rm -d --name aegis-test-postgres \
 
 AEGIS_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/aegis_test \
   cargo test --workspace
+```
+
+To run the server locally against velox-serve:
+
+```
+AEGIS_UPSTREAM_URL=http://127.0.0.1:8080 cargo run -p aegis-server
 ```
 
 ## License

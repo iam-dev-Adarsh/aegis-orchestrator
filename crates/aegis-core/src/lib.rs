@@ -10,7 +10,9 @@ mod policy;
 mod run;
 mod store;
 
-pub use audit::{sha256_hex, AuditEvent, AuditSink, KIND_POLICY_VERDICT, KIND_TOOL_CALL};
+pub use audit::{
+    sha256_hex, AuditEvent, AuditSink, KIND_MODEL_CALL, KIND_POLICY_VERDICT, KIND_TOOL_CALL,
+};
 pub use guardrails::{
     check_injection, scrub_pii, InjectionCheck, CARD_MARKER, EMAIL_MARKER, PHONE_MARKER,
 };

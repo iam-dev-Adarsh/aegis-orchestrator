@@ -38,8 +38,8 @@ Six milestones, M0 to M5. Each milestone is testable on its own. Numbers in the 
 
 ## M4: model backend and traces
 
-- [ ] OpenAI-compatible model backend, wired to velox-serve for the demo
-- [ ] OpenTelemetry traces for a step, a tool call and the policy check
+- [x] OpenAI-compatible model backend, wired to velox-serve for the demo
+- [x] OpenTelemetry traces for a step, a tool call and the policy check
 
 ## M5: console and launch
 

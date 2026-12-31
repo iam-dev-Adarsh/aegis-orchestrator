@@ -101,6 +101,14 @@ impl Default for SandboxStepExecutor {
     }
 }
 
+fn decision_text(decision: Decision) -> &'static str {
+    match decision {
+        Decision::Allow => "allow",
+        Decision::Deny => "deny",
+        Decision::Ask => "ask",
+    }
+}
+
 impl StepExecutor for SandboxStepExecutor {
     fn execute(&mut self, run: &Run, step: &Step) -> Result<StepOutput, String> {
         let Some(call) = self.steps.get(&step.name).cloned() else {
@@ -116,7 +124,23 @@ impl StepExecutor for SandboxStepExecutor {
             .collect::<Vec<_>>()
             .join(" ");
 
-        let verdict = self.policy.evaluate(&call.tool, &input_text);
+        let policy_span = tracing::info_span!(
+            "policy_check",
+            tool = %call.tool,
+            decision = tracing::field::Empty,
+            duration_ms = tracing::field::Empty
+        );
+        let policy_started = Instant::now();
+        let verdict = {
+            let _enter = policy_span.enter();
+            let verdict = self.policy.evaluate(&call.tool, &input_text);
+            policy_span.record("decision", decision_text(verdict.decision));
+            policy_span.record(
+                "duration_ms",
+                policy_started.elapsed().as_secs_f64() * 1000.0,
+            );
+            verdict
+        };
         self.record(AuditEvent::policy_verdict(
             run.id.clone(),
             step.index,
@@ -145,9 +169,19 @@ impl StepExecutor for SandboxStepExecutor {
             .ok_or_else(|| format!("unknown tool `{}`", call.tool))?;
         let limits = call.limits.unwrap_or_else(|| tool.default_limits());
         self.tool_calls += 1;
+        let tool_span = tracing::info_span!(
+            "tool_execute",
+            tool = %call.tool,
+            export = %call.export,
+            fuel_used = tracing::field::Empty,
+            duration_ms = tracing::field::Empty
+        );
+        let _tool_enter = tool_span.enter();
         let started = Instant::now();
         let report = tool.call_i32_with_limits_report(&call.export, &call.args, limits);
         let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+        tool_span.record("fuel_used", report.fuel_used);
+        tool_span.record("duration_ms", duration_ms);
 
         match report.value {
             Ok(result) => {
@@ -495,5 +529,68 @@ mod tests {
             other => panic!("expected execution error, got {other:?}"),
         }
         assert_eq!(executor.tool_call_count(), 0);
+    }
+
+    fn test_exporter() -> &'static opentelemetry_sdk::trace::InMemorySpanExporter {
+        use opentelemetry::trace::TracerProvider as _;
+        use opentelemetry_sdk::trace::{
+            InMemorySpanExporter, InMemorySpanExporterBuilder, SdkTracerProvider,
+            SimpleSpanProcessor,
+        };
+        use std::sync::OnceLock;
+        use tracing_subscriber::prelude::*;
+
+        static STATE: OnceLock<(InMemorySpanExporter, SdkTracerProvider)> = OnceLock::new();
+        let (exporter, _provider) = STATE.get_or_init(|| {
+            let exporter = InMemorySpanExporterBuilder::new().build();
+            let provider = SdkTracerProvider::builder()
+                .with_span_processor(SimpleSpanProcessor::new(exporter.clone()))
+                .build();
+            let tracer = provider.tracer("aegis-sandbox-test");
+            let subscriber = tracing_subscriber::registry()
+                .with(tracing_opentelemetry::layer().with_tracer(tracer));
+            let _ = tracing::subscriber::set_global_default(subscriber);
+            (exporter, provider)
+        });
+        exporter
+    }
+
+    #[test]
+    fn tool_execution_creates_policy_and_tool_spans() {
+        let exporter = test_exporter();
+        let mut executor = add_executor(vec![2, 3]);
+        let mut store = MemoryStore::default();
+        let run = test_run(&["tool_add"]);
+        store.create_run(&run).unwrap();
+        execute_run(&mut store, &run.id, &mut executor).unwrap();
+
+        let spans = exporter.get_finished_spans().unwrap();
+        let names: Vec<String> = spans.iter().map(|span| span.name.to_string()).collect();
+        let policy = spans
+            .iter()
+            .find(|span| {
+                span.name == "policy_check" && attr(span, "decision").as_deref() == Some("allow")
+            })
+            .unwrap_or_else(|| panic!("policy_check span, got {names:?}"));
+        assert_eq!(attr(policy, "decision").as_deref(), Some("allow"));
+        let tool = spans
+            .iter()
+            .find(|span| span.name == "tool_execute")
+            .unwrap_or_else(|| panic!("tool_execute span, got {names:?}"));
+        assert_eq!(attr(tool, "tool").as_deref(), Some("add"));
+        assert!(tool
+            .attributes
+            .iter()
+            .any(|kv| kv.key.as_str() == "fuel_used"));
+    }
+
+    fn attr(span: &opentelemetry_sdk::trace::SpanData, key: &str) -> Option<String> {
+        span.attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == key)
+            .map(|kv| match &kv.value {
+                opentelemetry::Value::String(value) => value.to_string(),
+                value => value.to_string(),
+            })
     }
 }

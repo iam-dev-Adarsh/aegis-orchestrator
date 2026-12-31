@@ -149,9 +149,39 @@ The Postgres store has three audit methods: `append_audit_event` inserts one row
 
 Each audit row is its own insert with the run id and step index, not part of the step transaction. This keeps a policy verdict for a denied or ask call even when the step never commits a checkpoint. It also keeps the verdict durable before the tool runs. The console and the tests read only this log and the checkpoints.
 
-## Model backend
+## Model backend and OpenAI-compatible API
 
-The model backend is any OpenAI-compatible HTTP endpoint. The orchestrator sends chat completion requests and reads the tool calls from the reply. For the demo the endpoint is `velox-serve`, a local model server. Nothing in the orchestrator is specific to velox-serve: the base URL and model name come from config.
+`aegis-server` is an HTTP server that sits in front of an OpenAI-compatible model server. It has four routes:
+
+- `POST /v1/chat/completions`: accepts the standard OpenAI chat completion body (`model`, `messages`, `max_tokens`, `temperature`, `stream`). With `stream=false` it proxies the reply and returns the OpenAI-shaped response with its usage counts. With `stream=true` it passes the server-sent events through.
+- `GET /v1/models`: returns an OpenAI model list with the configured model name.
+- `GET /health`: returns `{"status":"ok","upstream":true|false}`. The server is up and the `upstream` flag says whether the upstream answered `GET /health`.
+
+Environment variables:
+
+- `AEGIS_UPSTREAM_URL`: base URL of the upstream, default `http://127.0.0.1:8080`. For the demo this points at velox-serve.
+- `AEGIS_UPSTREAM_TIMEOUT_MS`: upstream call timeout, default 30000.
+- `AEGIS_MODEL`: model name for `/v1/models`, default `velox-serve`.
+- `AEGIS_POLICY_PATH`: policy config file. Without it the server loads `config/policy.conf` when present and falls back to the permissive policy.
+- `AEGIS_BIND_ADDR`: listen address, default `127.0.0.1:3000`.
+- `AEGIS_DATABASE_URL`: Postgres URL for the audit log. Without it the server keeps audit events in memory and logs them to stderr.
+
+Every chat request goes through the M3 policy gate, the guardrails and the audit log before any upstream call. The policy tool name for a model call is `chat_completions`, and the input is the message text. A deny verdict returns HTTP 403 with `denied by policy`, an ask verdict returns HTTP 403 with `needs operator approval`. Both write a `policy_verdict` audit event and never call the upstream. The injection guardrail runs on the message text before the upstream call and on the reply text after it; a flagged text returns HTTP 400 (input) or HTTP 502 (reply) with the pattern name. The request text and the reply text go into `model_call` audit events with the model, output SHA-256 hash, prompt and completion token counts, duration and error. The payload is scrubbed for PII by `AuditEvent::new`. The `policy_verdict` event is written before the upstream call; the `model_call` event is written after the reply. A streamed response writes the `policy_verdict` event before the upstream call and does not record completion tokens.
+
+The tests use a mock upstream server on a local port, so they need no network. One test checks that the audit event exists in the sink at the moment the mock upstream receives the request.
+
+## Traces
+
+`aegis-server` uses the `tracing` crate with `tracing-opentelemetry` and the OpenTelemetry SDK. Spans:
+
+- `request`: the incoming chat request. Attributes: `route`, `model`, `stream`, `policy_decision`, `prompt_tokens`, `completion_tokens`, `status`, `duration_ms`.
+- `policy_check`: the policy gate. Attributes: `tool`, `model`, `decision`, `duration_ms`.
+- `guardrails`: the injection check. Attributes: `check`, `flagged`, `pattern`.
+- `audit_write`: one audit insert. Attributes: `kind`, `run_id`, `duration_ms`.
+- `upstream_call`: the upstream HTTP call. Attributes: `model`, `stream`, `status`, `duration_ms`, `error`.
+- `tool_execute` (in `aegis-sandbox`): a sandboxed tool call. Attributes: `tool`, `export`, `fuel_used`, `duration_ms`. The sandbox executor also has a `policy_check` span around its policy gate.
+
+When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, spans go to that endpoint over OTLP HTTP with a batch span processor. When it is unset, nothing is exported and the server only logs spans locally through the `tracing` formatter. Tests use the OpenTelemetry in-memory span exporter and check span names and attributes, including the `policy_check` span with decision `deny` for a blocked request.
 
 ## Number measurement points
 
