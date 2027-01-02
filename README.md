@@ -116,3 +116,5 @@ AEGIS_UPSTREAM_URL=http://127.0.0.1:8080 cargo run -p aegis-server
 ## License
 
 Apache License 2.0. Copyright 2026 Adarsh Singh. See `LICENSE`.
+
+If aegis-orchestrator is useful to you, a star on this repository helps other people find it. Thank you for stopping by.
